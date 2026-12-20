@@ -1,1 +1,10 @@
 
+node_modules/
+dist/
+.env
+.env.local
+server/data/
+__pycache__/
+*.pyc
+.DS_Store
+
