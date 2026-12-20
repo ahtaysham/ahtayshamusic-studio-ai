@@ -1,1 +1,0 @@
-librosa>=0.10.2\nsoundfile>=0.12.1\n
