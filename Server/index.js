@@ -1,0 +1,30 @@
+import express from 'express';
+import cors from 'cors';
+import multer from 'multer';
+import path from 'node:path';
+import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {randomUUID} from 'node:crypto';
+import {renderVideo} from './render.js';
+const here=path.dirname(fileURLToPath(import.meta.url));
+const data=path.join(here,'data'),media=path.join(data,'media'),renders=path.join(data,'renders');
+fs.mkdirSync(media,{recursive:true});fs.mkdirSync(renders,{recursive:true});
+const app=express();app.use(cors());app.use(express.json({limit:'5mb'}));
+app.use('/media',express.static(media));app.use('/renders',express.static(renders));
+const storage=multer.diskStorage({destination:media,filename:(_req,file,cb)=>cb(null,randomUUID()+path.extname(file.originalname).toLowerCase())});
+const upload=multer({storage,limits:{fileSize:1024*1024*1024},fileFilter:(_req,file,cb)=>cb(null,file.mimetype.startsWith('audio/'))});
+app.get('/api/health',(_req,res)=>res.json({ok:true,service:'Ahtayshamusic Studio AI'}));
+app.post('/api/upload',upload.single('audio'),(req,res)=>{if(!req.file)return res.status(400).json({error:'Please upload a supported audio file.'});res.json({path:req.file.path,name:req.file.originalname,url:'/media/'+req.file.filename});});
+app.post('/api/storyboard',(req,res)=>{
+ const {lyrics='',mood='Auto detect',duration=180}=req.body||{};
+ if(!lyrics.trim())return res.status(400).json({error:'Lyrics are required.'});
+ const sections=[];let current={title:'Opening',lines:[]};
+ for(const raw of lyrics.split(/\r?\n/)){const line=raw.trim();if(!line)continue;const heading=line.match(/^\[(.+?)\]$/);if(heading){if(current.lines.length)sections.push(current);current={title:heading[1],lines:[]};}else current.lines.push(line);}
+ if(current.lines.length)sections.push(current);
+ const groups=sections.length?sections:[{title:'Verse',lines:lyrics.split(/\r?\n/).filter(Boolean)}];
+ const count=groups.reduce((n,s)=>n+s.lines.length,0)||1;let cursor=0;
+ const scenes=groups.map((g,i)=>{const start=Math.round(cursor/count*duration);cursor+=g.lines.length;const end=Math.max(start+1,Math.round(cursor/count*duration));const text=g.lines.join(' '),low=text.toLowerCase();const visual=/night|dark|shadow|rain|alone/.test(low)?'Atmospheric / moody':/light|sun|fly|sky|dream|hope/.test(low)?'Expansive / uplifting':/love|heart|you|together/.test(low)?'Intimate / emotional':'Cinematic / narrative';return{id:randomUUID(),title:g.title||'Scene '+(i+1),text,start,end,description:'Create a '+(mood==='Auto detect'?visual.toLowerCase():mood.toLowerCase())+' visual expressing: '+text.slice(0,180),visualType:visual,media:''};});
+ res.json({scenes});
+});
+app.post('/api/render',async(req,res)=>{try{const{audioPath,scenes,ratio='16:9',quality='1080p'}=req.body||{};if(!audioPath||!fs.existsSync(audioPath))return res.status(400).json({error:'Audio file not found on server. Upload it again.'});if(!Array.isArray(scenes)||!scenes.length)return res.status(400).json({error:'Add at least one storyboard scene.'});const file=await renderVideo({audioPath,scenes,ratio,quality,outputDir:renders});res.json({url:'/renders/'+path.basename(file)});}catch(e){res.status(500).json({error:e.message||'FFmpeg render failed'});}});
+app.listen(8787,()=>console.log('Studio API listening on http://localhost:8787'));
